@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.21;
 
+import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
+import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import {IEthMultiVault} from "./interfaces/IEthMultiVault.sol";
 import {Errors} from "./libraries/Errors.sol";
 
 /// @title IntuitionFeeProxy
 /// @notice Proxy contract for Intuition MultiVault with fee collection
 /// @dev Collects fees on deposits and forwards them to a configurable recipient
-contract IntuitionFeeProxy {
+contract IntuitionFeeProxy is Initializable, UUPSUpgradeable {
     // ============ Constants ============
 
     /// @notice Fee denominator for percentage calculations (10000 = 100%)
@@ -19,6 +21,7 @@ contract IntuitionFeeProxy {
     // ============ Immutables ============
 
     /// @notice Reference to the Intuition MultiVault contract
+    /// @custom:oz-upgrades-unsafe-allow state-variable-immutable
     IEthMultiVault public immutable ethMultiVault;
 
     // ============ State Variables ============
@@ -83,24 +86,29 @@ contract IntuitionFeeProxy {
         _;
     }
 
-    // ============ Constructor ============
+    // ============ Constructor & Initializer ============
 
-    /// @notice Initializes the IntuitionFeeProxy contract
-    /// @param _ethMultiVault Address of the Intuition MultiVault contract
+    /// @custom:oz-upgrades-unsafe-allow constructor
+    constructor(address _ethMultiVault) {
+        if (_ethMultiVault == address(0)) {
+            revert Errors.IntuitionFeeProxy_InvalidMultiVaultAddress();
+        }
+        ethMultiVault = IEthMultiVault(_ethMultiVault);
+        _disableInitializers();
+    }
+
+    /// @notice Initializes the IntuitionFeeProxy contract logic inside the Proxy
     /// @param _feeRecipient Address to receive collected fees
     /// @param _depositFixedFee Initial fixed fee per deposit (in wei)
     /// @param _depositPercentageFee Initial percentage fee for deposits (base 10000)
     /// @param _initialAdmins Array of initial admin addresses to whitelist
-    constructor(
-        address _ethMultiVault,
+    function initialize(
         address _feeRecipient,
         uint256 _depositFixedFee,
         uint256 _depositPercentageFee,
         address[] memory _initialAdmins
-    ) {
-        if (_ethMultiVault == address(0)) {
-            revert Errors.IntuitionFeeProxy_InvalidMultiVaultAddress();
-        }
+    ) initializer public {
+
         if (_feeRecipient == address(0)) {
             revert Errors.IntuitionFeeProxy_InvalidMultisigAddress();
         }
@@ -108,7 +116,6 @@ contract IntuitionFeeProxy {
             revert Errors.IntuitionFeeProxy_FeePercentageTooHigh();
         }
 
-        ethMultiVault = IEthMultiVault(_ethMultiVault);
         feeRecipient = _feeRecipient;
         depositFixedFee = _depositFixedFee;
         depositPercentageFee = _depositPercentageFee;
@@ -121,6 +128,9 @@ contract IntuitionFeeProxy {
             }
         }
     }
+
+    /// @dev Upgrades the proxy securely, requires admin
+    function _authorizeUpgrade(address newImplementation) internal override onlyWhitelistedAdmin {}
 
     // ============ Fee Calculation Functions ============
 
@@ -208,6 +218,7 @@ contract IntuitionFeeProxy {
         uint256[] calldata assets,
         uint256 curveId
     ) external payable returns (bytes32[] memory atomIds) {
+        if (receiver != msg.sender) revert Errors.IntuitionFeeProxy_ReceiverMismatch();
         if (data.length != assets.length) {
             revert Errors.IntuitionFeeProxy_WrongArrayLengths();
         }
@@ -227,7 +238,6 @@ contract IntuitionFeeProxy {
             revert Errors.IntuitionFeeProxy_InsufficientValue();
         }
 
-        _transferFee(fee);
         emit FeesCollected(msg.sender, fee, "createAtoms");
         emit TransactionForwarded("createAtoms", msg.sender, fee, multiVaultCost, msg.value);
 
@@ -271,6 +281,7 @@ contract IntuitionFeeProxy {
         uint256[] calldata assets,
         uint256 curveId
     ) external payable returns (bytes32[] memory tripleIds) {
+        if (receiver != msg.sender) revert Errors.IntuitionFeeProxy_ReceiverMismatch();
         if (subjectIds.length != predicateIds.length ||
             predicateIds.length != objectIds.length ||
             objectIds.length != assets.length) {
@@ -292,7 +303,6 @@ contract IntuitionFeeProxy {
             revert Errors.IntuitionFeeProxy_InsufficientValue();
         }
 
-        _transferFee(fee);
         emit FeesCollected(msg.sender, fee, "createTriples");
         emit TransactionForwarded("createTriples", msg.sender, fee, multiVaultCost, msg.value);
 
@@ -337,6 +347,7 @@ contract IntuitionFeeProxy {
         uint256 curveId,
         uint256 minShares
     ) external payable returns (uint256 shares) {
+        if (receiver != msg.sender) revert Errors.IntuitionFeeProxy_ReceiverMismatch();
         // Must send more than just the fixed fee
         if (msg.value <= depositFixedFee) {
             revert Errors.IntuitionFeeProxy_InsufficientValue();
@@ -348,7 +359,6 @@ contract IntuitionFeeProxy {
                                    / (FEE_DENOMINATOR + depositPercentageFee);
         uint256 fee = msg.value - multiVaultAmount;
 
-        _transferFee(fee);
         emit FeesCollected(msg.sender, fee, "deposit");
         emit TransactionForwarded("deposit", msg.sender, fee, multiVaultAmount, msg.value);
 
@@ -384,6 +394,7 @@ contract IntuitionFeeProxy {
         uint256[] calldata assets,
         uint256[] calldata minShares
     ) external payable returns (uint256[] memory shares) {
+        if (receiver != msg.sender) revert Errors.IntuitionFeeProxy_ReceiverMismatch();
         if (termIds.length != curveIds.length ||
             curveIds.length != assets.length ||
             assets.length != minShares.length) {
@@ -399,7 +410,6 @@ contract IntuitionFeeProxy {
             revert Errors.IntuitionFeeProxy_InsufficientValue();
         }
 
-        _transferFee(fee);
         emit FeesCollected(msg.sender, fee, "depositBatch");
         emit TransactionForwarded("depositBatch", msg.sender, fee, totalDeposit, msg.value);
 
@@ -470,18 +480,30 @@ contract IntuitionFeeProxy {
         return ethMultiVault.previewDeposit(termId, curveId, assets);
     }
 
-    // ============ Internal Functions ============
+    // ============ Admin Withdrawal Functions ============
 
-    /// @notice Transfer collected fees to recipient
-    /// @param amount Amount to transfer
-    function _transferFee(uint256 amount) internal {
-        if (amount > 0) {
-            (bool success, ) = feeRecipient.call{value: amount}("");
-            if (!success) {
-                revert Errors.IntuitionFeeProxy_TransferFailed();
-            }
-        }
+    /// @notice Withdraw accumulated fees
+    /// @param to Address to receive the funds
+    /// @param amount Amount to withdraw
+    function withdrawFees(address to, uint256 amount) external onlyWhitelistedAdmin {
+        if (to == address(0)) revert Errors.IntuitionFeeProxy_ZeroAddress();
+        if (amount > address(this).balance) revert Errors.IntuitionFeeProxy_InsufficientValue();
+        
+        (bool success, ) = to.call{value: amount}("");
+        if (!success) revert Errors.IntuitionFeeProxy_TransferFailed();
     }
+
+    /// @notice Withdraw all accumulated fees
+    /// @param to Address to receive the funds
+    function withdrawAllFees(address to) external onlyWhitelistedAdmin {
+        if (to == address(0)) revert Errors.IntuitionFeeProxy_ZeroAddress();
+        uint256 amount = address(this).balance;
+        
+        (bool success, ) = to.call{value: amount}("");
+        if (!success) revert Errors.IntuitionFeeProxy_TransferFailed();
+    }
+
+    // ============ Internal Functions ============
 
     /// @notice Sum array of uint256 values
     /// @param arr Array to sum

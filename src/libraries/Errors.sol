@@ -27,4 +27,7 @@ library Errors {
 
     /// @notice Fee percentage exceeds maximum allowed (100%)
     error IntuitionFeeProxy_FeePercentageTooHigh();
+
+    /// @notice Receiver does not match msg.sender
+    error IntuitionFeeProxy_ReceiverMismatch();
 }
