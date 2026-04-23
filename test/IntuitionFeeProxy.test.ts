@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { ethers } from "hardhat";
+import { ethers, upgrades } from "hardhat";
 import { loadFixture } from "@nomicfoundation/hardhat-toolbox/network-helpers";
 import { IntuitionFeeProxy, MockMultiVault } from "../typechain-types";
 import { SignerWithAddress } from "@nomicfoundation/hardhat-ethers/signers";
@@ -22,12 +22,10 @@ describe("IntuitionFeeProxy", function () {
 
     // Deploy IntuitionFeeProxy
     const IntuitionFeeProxyFactory = await ethers.getContractFactory("IntuitionFeeProxy");
-    const proxy = await IntuitionFeeProxyFactory.deploy(
-      await mockMultiVault.getAddress(),
-      FEE_RECIPIENT,
-      DEPOSIT_FEE,
-      DEPOSIT_PERCENTAGE,
-      [admin1.address, admin2.address, admin3.address]
+    const proxy = await upgrades.deployProxy(
+      IntuitionFeeProxyFactory as any,
+      [FEE_RECIPIENT, DEPOSIT_FEE, DEPOSIT_PERCENTAGE, [admin1.address, admin2.address, admin3.address]],
+      { constructorArgs: [await mockMultiVault.getAddress()] }
     );
     await proxy.waitForDeployment();
 
@@ -68,13 +66,7 @@ describe("IntuitionFeeProxy", function () {
       const IntuitionFeeProxyFactory = await ethers.getContractFactory("IntuitionFeeProxy");
 
       await expect(
-        IntuitionFeeProxyFactory.deploy(
-          ethers.ZeroAddress,
-          FEE_RECIPIENT,
-          DEPOSIT_FEE,
-          DEPOSIT_PERCENTAGE,
-          [admin.address]
-        )
+        upgrades.deployProxy(IntuitionFeeProxyFactory as any, [FEE_RECIPIENT, DEPOSIT_FEE, DEPOSIT_PERCENTAGE, [admin.address]], { constructorArgs: [ethers.ZeroAddress] })
       ).to.be.revertedWithCustomError(IntuitionFeeProxyFactory, "IntuitionFeeProxy_InvalidMultiVaultAddress");
     });
 
@@ -84,13 +76,7 @@ describe("IntuitionFeeProxy", function () {
       const IntuitionFeeProxyFactory = await ethers.getContractFactory("IntuitionFeeProxy");
 
       await expect(
-        IntuitionFeeProxyFactory.deploy(
-          await mockMultiVault.getAddress(),
-          ethers.ZeroAddress,
-          DEPOSIT_FEE,
-          DEPOSIT_PERCENTAGE,
-          [admin.address]
-        )
+        upgrades.deployProxy(IntuitionFeeProxyFactory as any, [ethers.ZeroAddress, DEPOSIT_FEE, DEPOSIT_PERCENTAGE, [admin.address]], { constructorArgs: [await mockMultiVault.getAddress()] })
       ).to.be.revertedWithCustomError(IntuitionFeeProxyFactory, "IntuitionFeeProxy_InvalidMultisigAddress");
     });
   });
@@ -225,13 +211,13 @@ describe("IntuitionFeeProxy", function () {
       const multiVaultCost = (atomCost * 2n) + totalDeposit;
       const totalRequired = fee + multiVaultCost;
 
-      const initialBalance = await ethers.provider.getBalance(FEE_RECIPIENT);
+      const initialBalance = await ethers.provider.getBalance(await proxy.getAddress());
 
       await expect(proxy.connect(user).createAtoms(user.address, data, assets, curveId, { value: totalRequired }))
         .to.emit(proxy, "FeesCollected")
         .withArgs(user.address, fee, "createAtoms");
 
-      const finalBalance = await ethers.provider.getBalance(FEE_RECIPIENT);
+      const finalBalance = await ethers.provider.getBalance(await proxy.getAddress());
       expect(finalBalance - initialBalance).to.equal(fee);
     });
 
@@ -247,11 +233,11 @@ describe("IntuitionFeeProxy", function () {
       const multiVaultCost = atomCost * 2n;
       const totalRequired = fee + multiVaultCost;
 
-      const initialBalance = await ethers.provider.getBalance(FEE_RECIPIENT);
+      const initialBalance = await ethers.provider.getBalance(await proxy.getAddress());
 
       await proxy.connect(user).createAtoms(user.address, data, assets, curveId, { value: totalRequired });
 
-      const finalBalance = await ethers.provider.getBalance(FEE_RECIPIENT);
+      const finalBalance = await ethers.provider.getBalance(await proxy.getAddress());
       expect(finalBalance - initialBalance).to.equal(0n);
     });
 
@@ -285,13 +271,13 @@ describe("IntuitionFeeProxy", function () {
       const multiVaultCost = tripleCost + totalDeposit;
       const totalRequired = fee + multiVaultCost;
 
-      const initialBalance = await ethers.provider.getBalance(FEE_RECIPIENT);
+      const initialBalance = await ethers.provider.getBalance(await proxy.getAddress());
 
       await expect(proxy.connect(user).createTriples(user.address, subjectIds, predicateIds, objectIds, assets, curveId, { value: totalRequired }))
         .to.emit(proxy, "FeesCollected")
         .withArgs(user.address, fee, "createTriples");
 
-      const finalBalance = await ethers.provider.getBalance(FEE_RECIPIENT);
+      const finalBalance = await ethers.provider.getBalance(await proxy.getAddress());
       expect(finalBalance - initialBalance).to.equal(fee);
     });
 
@@ -317,14 +303,14 @@ describe("IntuitionFeeProxy", function () {
       const desiredDepositAmount = ethers.parseEther("10");
       const totalToSend = await proxy.getTotalDepositCost(desiredDepositAmount);
 
-      const initialBalance = await ethers.provider.getBalance(FEE_RECIPIENT);
+      const initialBalance = await ethers.provider.getBalance(await proxy.getAddress());
 
       const termId = ethers.zeroPadValue("0x01", 32);
 
       await expect(proxy.connect(user).deposit(user.address, termId, 1n, 0n, { value: totalToSend }))
         .to.emit(proxy, "FeesCollected");
 
-      const finalBalance = await ethers.provider.getBalance(FEE_RECIPIENT);
+      const finalBalance = await ethers.provider.getBalance(await proxy.getAddress());
       const collectedFee = finalBalance - initialBalance;
       const expectedFee = await proxy.calculateDepositFee(1n, desiredDepositAmount);
       expect(collectedFee).to.be.closeTo(expectedFee, 1);
@@ -374,13 +360,13 @@ describe("IntuitionFeeProxy", function () {
       const fee = await proxy.calculateDepositFee(2n, totalDeposit);
       const totalRequired = totalDeposit + fee;
 
-      const initialBalance = await ethers.provider.getBalance(FEE_RECIPIENT);
+      const initialBalance = await ethers.provider.getBalance(await proxy.getAddress());
 
       await expect(proxy.connect(user).depositBatch(user.address, termIds, curveIds, assets, minShares, { value: totalRequired }))
         .to.emit(proxy, "FeesCollected")
         .withArgs(user.address, fee, "depositBatch");
 
-      const finalBalance = await ethers.provider.getBalance(FEE_RECIPIENT);
+      const finalBalance = await ethers.provider.getBalance(await proxy.getAddress());
       expect(finalBalance - initialBalance).to.equal(fee);
     });
 
@@ -421,6 +407,36 @@ describe("IntuitionFeeProxy", function () {
       const termId = ethers.zeroPadValue("0x01", 32);
       await mockMultiVault.setShares(user.address, termId, 1n, 1000n);
       expect(await proxy.getShares(user.address, termId, 1n)).to.equal(1000n);
+    });
+  });
+  describe("V2 Upgrades & Validations", function () {
+    it("Should revert on receiver mismatch in createAtoms", async function () {
+      const { proxy, owner, user } = await loadFixture(deployFixture);
+      const data = [ethers.toUtf8Bytes("ipfs://atom")];
+      const assets = [ethers.parseEther("0")];
+      const atomCost = await proxy.getAtomCost();
+      await expect(proxy.connect(owner).createAtoms(user.address, data, assets, 1n, { value: atomCost }))
+        .to.be.revertedWithCustomError(proxy, "IntuitionFeeProxy_ReceiverMismatch");
+    });
+
+    it("Should allow whitelisted admin to withdraw fees", async function () {
+      const { proxy, admin1, user } = await loadFixture(deployFixture);
+      
+      const termId = ethers.zeroPadValue("0x01", 32);
+      const depositAmount = ethers.parseEther("10");
+      const totalCost = await proxy.getTotalDepositCost(depositAmount);
+      await proxy.connect(user).deposit(user.address, termId, 1n, 0n, { value: totalCost });
+
+      const proxyBalance = await ethers.provider.getBalance(await proxy.getAddress());
+      expect(proxyBalance).to.be.greaterThan(0n);
+
+      const feeRecipientInitial = await ethers.provider.getBalance(FEE_RECIPIENT);
+      
+      const tx = await proxy.connect(admin1).withdrawAllFees(FEE_RECIPIENT);
+      await tx.wait();
+
+      const feeRecipientFinal = await ethers.provider.getBalance(FEE_RECIPIENT);
+      expect(feeRecipientFinal - feeRecipientInitial).to.equal(proxyBalance);
     });
   });
 });
