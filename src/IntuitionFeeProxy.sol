@@ -6,7 +6,7 @@ import {Errors} from "./libraries/Errors.sol";
 
 /// @title IntuitionFeeProxy
 /// @notice Proxy contract for Intuition MultiVault with fee collection
-/// @dev Collects fees on deposits and forwards them to a configurable recipient
+/// @dev Collects fees on deposits and accrues them for withdrawal to a configurable recipient
 contract IntuitionFeeProxy {
     // ============ Constants ============
 
@@ -16,10 +16,16 @@ contract IntuitionFeeProxy {
     /// @notice Maximum allowed fee percentage (100%)
     uint256 public constant MAX_FEE_PERCENTAGE = 10000;
 
-    // ============ Immutables ============
+    /// @notice ERC-1822 UUID for the ERC-1967 implementation slot
+    bytes32 public constant PROXIABLE_UUID = 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
 
     /// @notice Reference to the Intuition MultiVault contract
-    IEthMultiVault public immutable ethMultiVault;
+    IEthMultiVault public ethMultiVault;
+
+    // ============ Immutables ============
+
+    /// @notice Implementation self-address for ERC-1822 proxy-context protection
+    address private immutable __self = address(this);
 
     // ============ State Variables ============
 
@@ -34,8 +40,14 @@ contract IntuitionFeeProxy {
     /// @dev Default: 500 = 5%
     uint256 public depositPercentageFee;
 
+    /// @notice Total collected proxy fees awaiting withdrawal
+    uint256 public accruedFees;
+
     /// @notice Mapping of whitelisted admin addresses
     mapping(address => bool) public whitelistedAdmins;
+
+    /// @notice Initialization guard for proxy deployments
+    bool private _initialized;
 
     // ============ Events ============
 
@@ -56,6 +68,21 @@ contract IntuitionFeeProxy {
         address indexed user,
         uint256 amount,
         string operation
+    );
+
+    /// @notice Emitted when accrued fees are withdrawn to the fee recipient
+    event FeesWithdrawn(
+        address indexed caller,
+        address indexed recipient,
+        uint256 amount,
+        uint256 remainingAccruedFees
+    );
+
+    /// @notice Emitted when non-fee native token balance is swept by an admin
+    event NonFeeBalanceSwept(
+        address indexed admin,
+        address indexed recipient,
+        uint256 amount
     );
 
     /// @notice Emitted when a transaction is forwarded to MultiVault (debug)
@@ -83,21 +110,43 @@ contract IntuitionFeeProxy {
         _;
     }
 
-    // ============ Constructor ============
+    /// @notice Restricts fee withdrawals to the fee recipient or whitelisted admins
+    modifier onlyFeeWithdrawer() {
+        if (msg.sender != feeRecipient && !whitelistedAdmins[msg.sender]) {
+            revert Errors.IntuitionFeeProxy_NotFeeWithdrawer();
+        }
+        _;
+    }
 
-    /// @notice Initializes the IntuitionFeeProxy contract
+    /// @notice Allows a function to run only once
+    modifier initializer() {
+        if (_initialized) {
+            revert Errors.IntuitionFeeProxy_AlreadyInitialized();
+        }
+        _initialized = true;
+        _;
+    }
+
+    // ============ Constructor & Initializer ============
+
+    /// @notice Disables initialization on the implementation contract
+    constructor() {
+        _initialized = true;
+    }
+
+    /// @notice Initializes the IntuitionFeeProxy contract through a proxy
     /// @param _ethMultiVault Address of the Intuition MultiVault contract
     /// @param _feeRecipient Address to receive collected fees
     /// @param _depositFixedFee Initial fixed fee per deposit (in wei)
     /// @param _depositPercentageFee Initial percentage fee for deposits (base 10000)
     /// @param _initialAdmins Array of initial admin addresses to whitelist
-    constructor(
+    function initialize(
         address _ethMultiVault,
         address _feeRecipient,
         uint256 _depositFixedFee,
         uint256 _depositPercentageFee,
         address[] memory _initialAdmins
-    ) {
+    ) external initializer {
         if (_ethMultiVault == address(0)) {
             revert Errors.IntuitionFeeProxy_InvalidMultiVaultAddress();
         }
@@ -193,6 +242,45 @@ contract IntuitionFeeProxy {
         emit AdminWhitelistUpdated(admin, status);
     }
 
+    /// @notice Withdraw accrued proxy fees to the configured fee recipient
+    /// @param amount Amount of accrued fees to withdraw
+    function withdrawFees(uint256 amount) public onlyFeeWithdrawer {
+        _withdrawFees(amount);
+    }
+
+    /// @notice Withdraw all accrued proxy fees to the configured fee recipient
+    function withdrawAllFees() external onlyFeeWithdrawer {
+        _withdrawFees(accruedFees);
+    }
+
+    /// @notice Returns native token balance not accounted for as accrued proxy fees
+    /// @dev This may include direct transfers, accidental sends, or future refunds.
+    function getNonFeeBalance() public view returns (uint256) {
+        uint256 currentBalance = address(this).balance;
+        if (currentBalance <= accruedFees) {
+            return 0;
+        }
+        return currentBalance - accruedFees;
+    }
+
+    /// @notice Sweep native token balance that was not accrued as proxy fees
+    /// @param recipient Address that receives the swept non-fee balance
+    /// @param amount Amount of non-fee native token to sweep
+    function sweepNonFeeBalance(address recipient, uint256 amount) external onlyWhitelistedAdmin {
+        if (recipient == address(0)) {
+            revert Errors.IntuitionFeeProxy_ZeroAddress();
+        }
+        if (amount == 0) {
+            revert Errors.IntuitionFeeProxy_ZeroAmount();
+        }
+        if (amount > getNonFeeBalance()) {
+            revert Errors.IntuitionFeeProxy_InsufficientNonFeeBalance();
+        }
+
+        _sendNative(recipient, amount);
+        emit NonFeeBalanceSwept(msg.sender, recipient, amount);
+    }
+
     // ============ Proxy Functions (Payable) ============
 
     /// @notice Create atoms with fee collection and deposit to receiver
@@ -208,6 +296,8 @@ contract IntuitionFeeProxy {
         uint256[] calldata assets,
         uint256 curveId
     ) external payable returns (bytes32[] memory atomIds) {
+        _validateReceiver(receiver);    
+
         if (data.length != assets.length) {
             revert Errors.IntuitionFeeProxy_WrongArrayLengths();
         }
@@ -227,7 +317,7 @@ contract IntuitionFeeProxy {
             revert Errors.IntuitionFeeProxy_InsufficientValue();
         }
 
-        _transferFee(fee);
+        _collectFee(fee);
         emit FeesCollected(msg.sender, fee, "createAtoms");
         emit TransactionForwarded("createAtoms", msg.sender, fee, multiVaultCost, msg.value);
 
@@ -271,6 +361,8 @@ contract IntuitionFeeProxy {
         uint256[] calldata assets,
         uint256 curveId
     ) external payable returns (bytes32[] memory tripleIds) {
+        _validateReceiver(receiver);
+
         if (subjectIds.length != predicateIds.length ||
             predicateIds.length != objectIds.length ||
             objectIds.length != assets.length) {
@@ -292,7 +384,7 @@ contract IntuitionFeeProxy {
             revert Errors.IntuitionFeeProxy_InsufficientValue();
         }
 
-        _transferFee(fee);
+        _collectFee(fee);
         emit FeesCollected(msg.sender, fee, "createTriples");
         emit TransactionForwarded("createTriples", msg.sender, fee, multiVaultCost, msg.value);
 
@@ -337,6 +429,8 @@ contract IntuitionFeeProxy {
         uint256 curveId,
         uint256 minShares
     ) external payable returns (uint256 shares) {
+        _validateReceiver(receiver);
+
         // Must send more than just the fixed fee
         if (msg.value <= depositFixedFee) {
             revert Errors.IntuitionFeeProxy_InsufficientValue();
@@ -348,7 +442,7 @@ contract IntuitionFeeProxy {
                                    / (FEE_DENOMINATOR + depositPercentageFee);
         uint256 fee = msg.value - multiVaultAmount;
 
-        _transferFee(fee);
+        _collectFee(fee);
         emit FeesCollected(msg.sender, fee, "deposit");
         emit TransactionForwarded("deposit", msg.sender, fee, multiVaultAmount, msg.value);
 
@@ -384,6 +478,8 @@ contract IntuitionFeeProxy {
         uint256[] calldata assets,
         uint256[] calldata minShares
     ) external payable returns (uint256[] memory shares) {
+        _validateReceiver(receiver);
+
         if (termIds.length != curveIds.length ||
             curveIds.length != assets.length ||
             assets.length != minShares.length) {
@@ -399,7 +495,7 @@ contract IntuitionFeeProxy {
             revert Errors.IntuitionFeeProxy_InsufficientValue();
         }
 
-        _transferFee(fee);
+        _collectFee(fee);
         emit FeesCollected(msg.sender, fee, "depositBatch");
         emit TransactionForwarded("depositBatch", msg.sender, fee, totalDeposit, msg.value);
 
@@ -472,11 +568,54 @@ contract IntuitionFeeProxy {
 
     // ============ Internal Functions ============
 
-    /// @notice Transfer collected fees to recipient
-    /// @param amount Amount to transfer
-    function _transferFee(uint256 amount) internal {
+    /// @notice Ensure shares can only be minted to the caller in user-facing flows
+    /// @param receiver Address to receive shares
+    function _validateReceiver(address receiver) internal view {
+        if (receiver != msg.sender) {
+            revert Errors.IntuitionFeeProxy_InvalidReceiver();
+        }
+    }
+
+    function proxiableUUID() external view returns (bytes32) {
+        if (address(this) != __self) {
+            revert Errors.IntuitionFeeProxy_InvalidImplementation();
+        }
+        return PROXIABLE_UUID;
+    }
+
+    /// @notice Track collected proxy fees for later withdrawal
+    /// @param amount Amount to accrue
+    function _collectFee(uint256 amount) internal {
         if (amount > 0) {
-            (bool success, ) = feeRecipient.call{value: amount}("");
+            accruedFees += amount;
+        }
+    }
+
+    /// @notice Withdraw accrued fees to the configured fee recipient
+    /// @param amount Amount to withdraw
+    function _withdrawFees(uint256 amount) internal {
+        if (feeRecipient == address(0)) {
+            revert Errors.IntuitionFeeProxy_ZeroAddress();
+        }
+        if (amount == 0) {
+            revert Errors.IntuitionFeeProxy_ZeroAmount();
+        }
+        if (amount > accruedFees) {
+            revert Errors.IntuitionFeeProxy_InsufficientAccruedFees();
+        }
+
+        accruedFees -= amount;
+        _sendNative(feeRecipient, amount);
+
+        emit FeesWithdrawn(msg.sender, feeRecipient, amount, accruedFees);
+    }
+
+    /// @notice Transfer native token to a recipient
+    /// @param recipient Address that receives the native token
+    /// @param amount Amount to transfer
+    function _sendNative(address recipient, uint256 amount) internal {
+        if (amount > 0) {
+            (bool success, ) = recipient.call{value: amount}("");
             if (!success) {
                 revert Errors.IntuitionFeeProxy_TransferFailed();
             }
@@ -503,6 +642,6 @@ contract IntuitionFeeProxy {
         }
     }
 
-    /// @notice Receive function to accept ETH (for refunds)
+    /// @notice Receive function to accept native TRUST/tTRUST (for refunds or direct transfers)
     receive() external payable {}
 }
