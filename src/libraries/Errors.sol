@@ -27,4 +27,7 @@ library Errors {
 
     /// @notice Fee percentage exceeds maximum allowed (100%)
     error IntuitionFeeProxy_FeePercentageTooHigh();
+
+    /// @notice No accumulated fees are available to withdraw
+    error IntuitionFeeProxy_NoFeesToWithdraw();
 }

@@ -5,6 +5,7 @@ A customizable proxy contract for the [Intuition](https://intuition.systems) Mul
 ## Features
 
 - **Deposit-based fees**: Fixed fee per deposit + percentage fee on deposit amounts
+- **Accrued fee withdrawals**: Collected fees are tracked as `accruedFees` and stay in the proxy until an admin withdraws them
 - **Admin system**: Whitelisted admins can update fees and settings
 - **Receiver pattern**: Shares are deposited directly to users (requires approval)
 - **Full MultiVault compatibility**: All view functions pass through to MultiVault
@@ -32,6 +33,7 @@ For a 10 TRUST deposit:
 - **Total fee: 0.6 TRUST**
 - **User sends: 10.6 TRUST**
 - **Deposited to MultiVault: 10 TRUST**
+- **Accumulated in proxy as withdrawable fees: 0.6 TRUST**
 
 Note: MultiVault may apply its own internal fees on deposits.
 
@@ -63,7 +65,7 @@ Edit `.env` with your configuration:
 # Deployer private key (with TRUST tokens)
 PRIVATE_KEY=0x...
 
-# Fee recipient address (receives all collected fees)
+# Fee recipient address (receives collected fees when an admin calls withdrawFees)
 # IMPORTANT: Use an address on Intuition Network, NOT another chain
 FEE_RECIPIENT=0x...
 
@@ -159,6 +161,7 @@ setDepositFixedFee(newFee)
 setDepositPercentageFee(newFee)
 setFeeRecipient(newRecipient)
 setWhitelistedAdmin(admin, status)
+withdrawFees()
 ```
 
 ### View Functions
@@ -173,6 +176,9 @@ getTotalCreationCost(depositCount, totalDeposit, multiVaultCost)
 
 // Calculate MultiVault amount from msg.value
 getMultiVaultAmountFromValue(msgValue)
+
+// Fees available for withdrawal
+accruedFees()
 ```
 
 ## Network Configuration
@@ -213,8 +219,9 @@ await proxy.createTriples(
 
 1. **Fee recipient chain**: Ensure `FEE_RECIPIENT` is an address you control on Intuition Network
 2. **Admin keys**: Securely store admin private keys
-3. **Fee limits**: Consider implementing maximum fee limits for user trust
-4. **Upgrades**: This contract is not upgradeable - deploy a new version if needed
+3. **Withdrawals**: Collected fees are tracked in `accruedFees` and remain in the proxy until a whitelisted admin calls `withdrawFees()`
+4. **Fee limits**: Consider implementing maximum fee limits for user trust
+5. **Upgrades**: This contract is not upgradeable - deploy a new version if needed
 
 ## License
 

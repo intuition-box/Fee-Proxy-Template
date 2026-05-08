@@ -208,6 +208,73 @@ describe("IntuitionFeeProxy", function () {
       await expect(proxy.connect(admin1).setDepositPercentageFee(10001n))
         .to.be.revertedWithCustomError(proxy, "IntuitionFeeProxy_FeePercentageTooHigh");
     });
+
+    it("Should allow admin to withdraw accumulated fees", async function () {
+      const { proxy, admin1, user } = await loadFixture(deployFixture);
+      const termId = ethers.zeroPadValue("0x01", 32);
+      const totalToSend = await proxy.getTotalDepositCost(ethers.parseEther("10"));
+
+      await proxy.connect(user).deposit(user.address, termId, 1n, 0n, { value: totalToSend });
+
+      const accumulatedFees = await proxy.accruedFees();
+      const recipientBefore = await ethers.provider.getBalance(FEE_RECIPIENT);
+
+      await expect(proxy.connect(admin1).withdrawFees())
+        .to.emit(proxy, "FeesWithdrawn")
+        .withArgs(FEE_RECIPIENT, accumulatedFees);
+
+      const recipientAfter = await ethers.provider.getBalance(FEE_RECIPIENT);
+      expect(recipientAfter - recipientBefore).to.equal(accumulatedFees);
+      expect(await proxy.accruedFees()).to.equal(0n);
+    });
+
+    it("Should revert when non-admin tries to withdraw fees", async function () {
+      const { proxy, nonAdmin } = await loadFixture(deployFixture);
+
+      await expect(proxy.connect(nonAdmin).withdrawFees())
+        .to.be.revertedWithCustomError(proxy, "IntuitionFeeProxy_NotWhitelistedAdmin");
+    });
+
+    it("Should revert when admin withdraws with zero balance", async function () {
+      const { proxy, admin1 } = await loadFixture(deployFixture);
+
+      await expect(proxy.connect(admin1).withdrawFees())
+        .to.be.revertedWithCustomError(proxy, "IntuitionFeeProxy_NoFeesToWithdraw");
+    });
+
+    it("Should not withdraw direct ETH that was not accrued as fees", async function () {
+      const { proxy, admin1, user } = await loadFixture(deployFixture);
+
+      await user.sendTransaction({
+        to: await proxy.getAddress(),
+        value: ethers.parseEther("1"),
+      });
+
+      await expect(proxy.connect(admin1).withdrawFees())
+        .to.be.revertedWithCustomError(proxy, "IntuitionFeeProxy_NoFeesToWithdraw");
+
+      expect(await ethers.provider.getBalance(await proxy.getAddress())).to.equal(ethers.parseEther("1"));
+    });
+
+    it("Should withdraw only accrued fees and leave non-fee ETH in the proxy", async function () {
+      const { proxy, admin1, user } = await loadFixture(deployFixture);
+      const termId = ethers.zeroPadValue("0x01", 32);
+      const totalToSend = await proxy.getTotalDepositCost(ethers.parseEther("10"));
+      const directEth = ethers.parseEther("1");
+
+      await user.sendTransaction({
+        to: await proxy.getAddress(),
+        value: directEth,
+      });
+      await proxy.connect(user).deposit(user.address, termId, 1n, 0n, { value: totalToSend });
+
+      const accumulatedFees = await proxy.accruedFees();
+      await proxy.connect(admin1).withdrawFees();
+
+      expect(await proxy.accruedFees()).to.equal(0n);
+      expect(await ethers.provider.getBalance(await proxy.getAddress())).to.equal(directEth);
+      expect(accumulatedFees).to.be.gt(0n);
+    });
   });
 
   describe("Proxy Functions - createAtoms", function () {
@@ -226,13 +293,17 @@ describe("IntuitionFeeProxy", function () {
       const totalRequired = fee + multiVaultCost;
 
       const initialBalance = await ethers.provider.getBalance(FEE_RECIPIENT);
+      const initialProxyBalance = await ethers.provider.getBalance(await proxy.getAddress());
 
       await expect(proxy.connect(user).createAtoms(user.address, data, assets, curveId, { value: totalRequired }))
         .to.emit(proxy, "FeesCollected")
         .withArgs(user.address, fee, "createAtoms");
 
       const finalBalance = await ethers.provider.getBalance(FEE_RECIPIENT);
-      expect(finalBalance - initialBalance).to.equal(fee);
+      const finalProxyBalance = await ethers.provider.getBalance(await proxy.getAddress());
+      expect(finalBalance).to.equal(initialBalance);
+      expect(finalProxyBalance - initialProxyBalance).to.equal(fee);
+      expect(await proxy.accruedFees()).to.equal(fee);
     });
 
     it("Should not charge fees for zero deposits in createAtoms", async function () {
@@ -248,11 +319,15 @@ describe("IntuitionFeeProxy", function () {
       const totalRequired = fee + multiVaultCost;
 
       const initialBalance = await ethers.provider.getBalance(FEE_RECIPIENT);
+      const initialProxyBalance = await ethers.provider.getBalance(await proxy.getAddress());
 
       await proxy.connect(user).createAtoms(user.address, data, assets, curveId, { value: totalRequired });
 
       const finalBalance = await ethers.provider.getBalance(FEE_RECIPIENT);
+      const finalProxyBalance = await ethers.provider.getBalance(await proxy.getAddress());
       expect(finalBalance - initialBalance).to.equal(0n);
+      expect(finalProxyBalance - initialProxyBalance).to.equal(0n);
+      expect(await proxy.accruedFees()).to.equal(0n);
     });
 
     it("Should revert on insufficient value for createAtoms", async function () {
@@ -286,13 +361,17 @@ describe("IntuitionFeeProxy", function () {
       const totalRequired = fee + multiVaultCost;
 
       const initialBalance = await ethers.provider.getBalance(FEE_RECIPIENT);
+      const initialProxyBalance = await ethers.provider.getBalance(await proxy.getAddress());
 
       await expect(proxy.connect(user).createTriples(user.address, subjectIds, predicateIds, objectIds, assets, curveId, { value: totalRequired }))
         .to.emit(proxy, "FeesCollected")
         .withArgs(user.address, fee, "createTriples");
 
       const finalBalance = await ethers.provider.getBalance(FEE_RECIPIENT);
-      expect(finalBalance - initialBalance).to.equal(fee);
+      const finalProxyBalance = await ethers.provider.getBalance(await proxy.getAddress());
+      expect(finalBalance).to.equal(initialBalance);
+      expect(finalProxyBalance - initialProxyBalance).to.equal(fee);
+      expect(await proxy.accruedFees()).to.equal(fee);
     });
 
     it("Should revert on wrong array lengths", async function () {
@@ -318,6 +397,7 @@ describe("IntuitionFeeProxy", function () {
       const totalToSend = await proxy.getTotalDepositCost(desiredDepositAmount);
 
       const initialBalance = await ethers.provider.getBalance(FEE_RECIPIENT);
+      const initialProxyBalance = await ethers.provider.getBalance(await proxy.getAddress());
 
       const termId = ethers.zeroPadValue("0x01", 32);
 
@@ -325,9 +405,12 @@ describe("IntuitionFeeProxy", function () {
         .to.emit(proxy, "FeesCollected");
 
       const finalBalance = await ethers.provider.getBalance(FEE_RECIPIENT);
-      const collectedFee = finalBalance - initialBalance;
+      const finalProxyBalance = await ethers.provider.getBalance(await proxy.getAddress());
+      const collectedFee = finalProxyBalance - initialProxyBalance;
       const expectedFee = await proxy.calculateDepositFee(1n, desiredDepositAmount);
+      expect(finalBalance).to.equal(initialBalance);
       expect(collectedFee).to.be.closeTo(expectedFee, 1);
+      expect(await proxy.accruedFees()).to.be.closeTo(expectedFee, 1);
     });
 
     it("Should calculate multiVaultAmount correctly", async function () {
@@ -375,13 +458,17 @@ describe("IntuitionFeeProxy", function () {
       const totalRequired = totalDeposit + fee;
 
       const initialBalance = await ethers.provider.getBalance(FEE_RECIPIENT);
+      const initialProxyBalance = await ethers.provider.getBalance(await proxy.getAddress());
 
       await expect(proxy.connect(user).depositBatch(user.address, termIds, curveIds, assets, minShares, { value: totalRequired }))
         .to.emit(proxy, "FeesCollected")
         .withArgs(user.address, fee, "depositBatch");
 
       const finalBalance = await ethers.provider.getBalance(FEE_RECIPIENT);
-      expect(finalBalance - initialBalance).to.equal(fee);
+      const finalProxyBalance = await ethers.provider.getBalance(await proxy.getAddress());
+      expect(finalBalance).to.equal(initialBalance);
+      expect(finalProxyBalance - initialProxyBalance).to.equal(fee);
+      expect(await proxy.accruedFees()).to.equal(fee);
     });
 
     it("Should revert on wrong array lengths in depositBatch", async function () {
