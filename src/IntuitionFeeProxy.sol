@@ -6,7 +6,7 @@ import {Errors} from "./libraries/Errors.sol";
 
 /// @title IntuitionFeeProxy
 /// @notice Proxy contract for Intuition MultiVault with fee collection
-/// @dev Collects fees on deposits and forwards them to a configurable recipient
+/// @dev Collects fees on deposits and lets admins withdraw accumulated fees to a configurable recipient
 contract IntuitionFeeProxy {
     // ============ Constants ============
 
@@ -33,6 +33,9 @@ contract IntuitionFeeProxy {
     /// @notice Percentage fee for deposits (base 10000)
     /// @dev Default: 500 = 5%
     uint256 public depositPercentageFee;
+
+    /// @notice Fees collected by proxy operations and available for admin withdrawal
+    uint256 public accruedFees;
 
     /// @notice Mapping of whitelisted admin addresses
     mapping(address => bool) public whitelistedAdmins;
@@ -72,6 +75,9 @@ contract IntuitionFeeProxy {
         string operation,
         uint256 resultCount
     );
+
+    /// @notice Emitted when accumulated fees are withdrawn
+    event FeesWithdrawn(address indexed recipient, uint256 amount);
 
     // ============ Modifiers ============
 
@@ -193,6 +199,24 @@ contract IntuitionFeeProxy {
         emit AdminWhitelistUpdated(admin, status);
     }
 
+    /// @notice Withdraw accumulated fees to the configured fee recipient
+    /// @dev Fees remain in this proxy until an admin explicitly withdraws them.
+    function withdrawFees() external onlyWhitelistedAdmin {
+        uint256 amount = accruedFees;
+        if (amount == 0) {
+            revert Errors.IntuitionFeeProxy_NoFeesToWithdraw();
+        }
+
+        accruedFees = 0;
+
+        (bool success, ) = feeRecipient.call{value: amount}("");
+        if (!success) {
+            revert Errors.IntuitionFeeProxy_TransferFailed();
+        }
+
+        emit FeesWithdrawn(feeRecipient, amount);
+    }
+
     // ============ Proxy Functions (Payable) ============
 
     /// @notice Create atoms with fee collection and deposit to receiver
@@ -227,7 +251,7 @@ contract IntuitionFeeProxy {
             revert Errors.IntuitionFeeProxy_InsufficientValue();
         }
 
-        _transferFee(fee);
+        _accrueFee(fee);
         emit FeesCollected(msg.sender, fee, "createAtoms");
         emit TransactionForwarded("createAtoms", msg.sender, fee, multiVaultCost, msg.value);
 
@@ -292,7 +316,7 @@ contract IntuitionFeeProxy {
             revert Errors.IntuitionFeeProxy_InsufficientValue();
         }
 
-        _transferFee(fee);
+        _accrueFee(fee);
         emit FeesCollected(msg.sender, fee, "createTriples");
         emit TransactionForwarded("createTriples", msg.sender, fee, multiVaultCost, msg.value);
 
@@ -348,7 +372,7 @@ contract IntuitionFeeProxy {
                                    / (FEE_DENOMINATOR + depositPercentageFee);
         uint256 fee = msg.value - multiVaultAmount;
 
-        _transferFee(fee);
+        _accrueFee(fee);
         emit FeesCollected(msg.sender, fee, "deposit");
         emit TransactionForwarded("deposit", msg.sender, fee, multiVaultAmount, msg.value);
 
@@ -399,7 +423,7 @@ contract IntuitionFeeProxy {
             revert Errors.IntuitionFeeProxy_InsufficientValue();
         }
 
-        _transferFee(fee);
+        _accrueFee(fee);
         emit FeesCollected(msg.sender, fee, "depositBatch");
         emit TransactionForwarded("depositBatch", msg.sender, fee, totalDeposit, msg.value);
 
@@ -472,15 +496,10 @@ contract IntuitionFeeProxy {
 
     // ============ Internal Functions ============
 
-    /// @notice Transfer collected fees to recipient
-    /// @param amount Amount to transfer
-    function _transferFee(uint256 amount) internal {
-        if (amount > 0) {
-            (bool success, ) = feeRecipient.call{value: amount}("");
-            if (!success) {
-                revert Errors.IntuitionFeeProxy_TransferFailed();
-            }
-        }
+    /// @notice Track collected fees for later admin withdrawal
+    /// @param amount Fee amount to accrue
+    function _accrueFee(uint256 amount) internal {
+        accruedFees += amount;
     }
 
     /// @notice Sum array of uint256 values
