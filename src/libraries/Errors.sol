@@ -27,4 +27,13 @@ library Errors {
 
     /// @notice Fee percentage exceeds maximum allowed (100%)
     error IntuitionFeeProxy_FeePercentageTooHigh();
+
+    /// @notice Receiver address must match msg.sender to prevent share theft
+    error IntuitionFeeProxy_ReceiverMismatch();
+
+    /// @notice Caller is not the fee recipient
+    error IntuitionFeeProxy_NotFeeRecipient();
+
+    /// @notice No fees available to withdraw
+    error IntuitionFeeProxy_NoFeesToWithdraw();
 }
