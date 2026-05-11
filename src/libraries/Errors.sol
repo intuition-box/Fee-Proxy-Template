@@ -25,6 +25,9 @@ library Errors {
     /// @notice Zero address provided where not allowed
     error IntuitionFeeProxy_ZeroAddress();
 
+    /// @notice Receiver address does not match the transaction sender
+    error IntuitionFeeProxy_ReceiverMismatch();
+
     /// @notice Fee percentage exceeds maximum allowed (100%)
     error IntuitionFeeProxy_FeePercentageTooHigh();
 }

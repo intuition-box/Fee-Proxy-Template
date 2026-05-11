@@ -195,9 +195,8 @@ contract IntuitionFeeProxy {
 
     // ============ Proxy Functions (Payable) ============
 
-    /// @notice Create atoms with fee collection and deposit to receiver
-    /// @dev Receiver must have approved this proxy on MultiVault for DEPOSIT
-    /// @param receiver Address to receive the shares (the real user)
+    /// @notice Create atoms with fee collection and deposit to the caller
+    /// @param receiver Address to receive the shares, which must match msg.sender
     /// @param data Array of atom data (IPFS URIs as bytes)
     /// @param assets Array of deposit amounts for each atom (on top of creation cost)
     /// @param curveId Bonding curve ID for deposits (1 = linear, 2 = progressive)
@@ -211,6 +210,7 @@ contract IntuitionFeeProxy {
         if (data.length != assets.length) {
             revert Errors.IntuitionFeeProxy_WrongArrayLengths();
         }
+        _validateReceiver(receiver);
 
         uint256 count = data.length;
         uint256 atomCost = ethMultiVault.getAtomCost();
@@ -254,9 +254,8 @@ contract IntuitionFeeProxy {
         return atomIds;
     }
 
-    /// @notice Create triples with fee collection and deposit to receiver
-    /// @dev Receiver must have approved this proxy on MultiVault for DEPOSIT
-    /// @param receiver Address to receive the shares (the real user)
+    /// @notice Create triples with fee collection and deposit to the caller
+    /// @param receiver Address to receive the shares, which must match msg.sender
     /// @param subjectIds Array of subject atom IDs
     /// @param predicateIds Array of predicate atom IDs
     /// @param objectIds Array of object atom IDs
@@ -276,6 +275,7 @@ contract IntuitionFeeProxy {
             objectIds.length != assets.length) {
             revert Errors.IntuitionFeeProxy_WrongArrayLengths();
         }
+        _validateReceiver(receiver);
 
         uint256 count = subjectIds.length;
         uint256 tripleCost = ethMultiVault.getTripleCost();
@@ -326,7 +326,7 @@ contract IntuitionFeeProxy {
 
     /// @notice Deposit with fee collection - SAME SIGNATURE AS MULTIVAULT
     /// @dev Fee is calculated from msg.value using inverse formula
-    /// @param receiver Address to receive shares
+    /// @param receiver Address to receive shares, which must match msg.sender
     /// @param termId Vault ID (atom or triple)
     /// @param curveId Bonding curve ID
     /// @param minShares Minimum shares expected
@@ -337,6 +337,8 @@ contract IntuitionFeeProxy {
         uint256 curveId,
         uint256 minShares
     ) external payable returns (uint256 shares) {
+        _validateReceiver(receiver);
+
         // Must send more than just the fixed fee
         if (msg.value <= depositFixedFee) {
             revert Errors.IntuitionFeeProxy_InsufficientValue();
@@ -371,7 +373,7 @@ contract IntuitionFeeProxy {
     }
 
     /// @notice Batch deposit with fee collection
-    /// @param receiver Address to receive shares
+    /// @param receiver Address to receive shares, which must match msg.sender
     /// @param termIds Array of vault IDs
     /// @param curveIds Array of curve IDs
     /// @param assets Array of deposit amounts
@@ -389,6 +391,7 @@ contract IntuitionFeeProxy {
             assets.length != minShares.length) {
             revert Errors.IntuitionFeeProxy_WrongArrayLengths();
         }
+        _validateReceiver(receiver);
 
         uint256 totalDeposit = _sumArray(assets);
         // Fee: fixed fee per deposit + percentage of total
@@ -471,6 +474,14 @@ contract IntuitionFeeProxy {
     }
 
     // ============ Internal Functions ============
+
+    /// @notice Ensure proxy deposits cannot be redirected to another receiver
+    /// @param receiver Address requested as the MultiVault receiver
+    function _validateReceiver(address receiver) internal view {
+        if (receiver != msg.sender) {
+            revert Errors.IntuitionFeeProxy_ReceiverMismatch();
+        }
+    }
 
     /// @notice Transfer collected fees to recipient
     /// @param amount Amount to transfer

@@ -266,6 +266,23 @@ describe("IntuitionFeeProxy", function () {
         proxy.connect(user).createAtoms(user.address, data, assets, curveId, { value: ethers.parseEther("0.01") })
       ).to.be.revertedWithCustomError(proxy, "IntuitionFeeProxy_InsufficientValue");
     });
+
+    it("Should revert when createAtoms receiver is not the caller", async function () {
+      const { proxy, mockMultiVault, user, nonAdmin } = await loadFixture(deployFixture);
+
+      const data = [ethers.toUtf8Bytes("ipfs://atom1")];
+      const assets = [ethers.parseEther("0.01")];
+      const curveId = 1n;
+
+      const atomCost = await mockMultiVault.getAtomCost();
+      const totalDeposit = ethers.parseEther("0.01");
+      const fee = await proxy.calculateDepositFee(1n, totalDeposit);
+      const totalRequired = atomCost + totalDeposit + fee;
+
+      await expect(
+        proxy.connect(user).createAtoms(nonAdmin.address, data, assets, curveId, { value: totalRequired })
+      ).to.be.revertedWithCustomError(proxy, "IntuitionFeeProxy_ReceiverMismatch");
+    });
   });
 
   describe("Proxy Functions - createTriples", function () {
@@ -307,6 +324,25 @@ describe("IntuitionFeeProxy", function () {
       await expect(
         proxy.connect(user).createTriples(user.address, subjectIds, predicateIds, objectIds, assets, curveId, { value: ethers.parseEther("10") })
       ).to.be.revertedWithCustomError(proxy, "IntuitionFeeProxy_WrongArrayLengths");
+    });
+
+    it("Should revert when createTriples receiver is not the caller", async function () {
+      const { proxy, mockMultiVault, user, nonAdmin } = await loadFixture(deployFixture);
+
+      const subjectIds = [ethers.zeroPadValue("0x01", 32)];
+      const predicateIds = [ethers.zeroPadValue("0x02", 32)];
+      const objectIds = [ethers.zeroPadValue("0x03", 32)];
+      const assets = [ethers.parseEther("0.01")];
+      const curveId = 1n;
+
+      const tripleCost = await mockMultiVault.getTripleCost();
+      const totalDeposit = ethers.parseEther("0.01");
+      const fee = await proxy.calculateDepositFee(1n, totalDeposit);
+      const totalRequired = tripleCost + totalDeposit + fee;
+
+      await expect(
+        proxy.connect(user).createTriples(nonAdmin.address, subjectIds, predicateIds, objectIds, assets, curveId, { value: totalRequired })
+      ).to.be.revertedWithCustomError(proxy, "IntuitionFeeProxy_ReceiverMismatch");
     });
   });
 
@@ -359,6 +395,18 @@ describe("IntuitionFeeProxy", function () {
       expect(await proxy.getMultiVaultAmountFromValue(DEPOSIT_FEE)).to.equal(0n);
       expect(await proxy.getMultiVaultAmountFromValue(ethers.parseEther("0.05"))).to.equal(0n);
     });
+
+    it("Should revert when deposit receiver is not the caller", async function () {
+      const { proxy, user, nonAdmin } = await loadFixture(deployFixture);
+
+      const desiredDepositAmount = ethers.parseEther("1");
+      const totalToSend = await proxy.getTotalDepositCost(desiredDepositAmount);
+      const termId = ethers.zeroPadValue("0x01", 32);
+
+      await expect(
+        proxy.connect(user).deposit(nonAdmin.address, termId, 1n, 0n, { value: totalToSend })
+      ).to.be.revertedWithCustomError(proxy, "IntuitionFeeProxy_ReceiverMismatch");
+    });
   });
 
   describe("Proxy Functions - depositBatch", function () {
@@ -395,6 +443,23 @@ describe("IntuitionFeeProxy", function () {
       await expect(
         proxy.connect(user).depositBatch(user.address, termIds, curveIds, assets, minShares, { value: ethers.parseEther("20") })
       ).to.be.revertedWithCustomError(proxy, "IntuitionFeeProxy_WrongArrayLengths");
+    });
+
+    it("Should revert when depositBatch receiver is not the caller", async function () {
+      const { proxy, user, nonAdmin } = await loadFixture(deployFixture);
+
+      const termIds = [ethers.zeroPadValue("0x01", 32), ethers.zeroPadValue("0x02", 32)];
+      const curveIds = [1n, 1n];
+      const assets = [ethers.parseEther("1"), ethers.parseEther("1")];
+      const minShares = [0n, 0n];
+
+      const totalDeposit = ethers.parseEther("2");
+      const fee = await proxy.calculateDepositFee(2n, totalDeposit);
+      const totalRequired = totalDeposit + fee;
+
+      await expect(
+        proxy.connect(user).depositBatch(nonAdmin.address, termIds, curveIds, assets, minShares, { value: totalRequired })
+      ).to.be.revertedWithCustomError(proxy, "IntuitionFeeProxy_ReceiverMismatch");
     });
   });
 
