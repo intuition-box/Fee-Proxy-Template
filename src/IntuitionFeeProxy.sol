@@ -196,8 +196,8 @@ contract IntuitionFeeProxy {
     // ============ Proxy Functions (Payable) ============
 
     /// @notice Create atoms with fee collection and deposit to receiver
-    /// @dev Receiver must have approved this proxy on MultiVault for DEPOSIT
-    /// @param receiver Address to receive the shares (the real user)
+    /// @dev Receiver must be msg.sender to prevent unauthorized deposits to arbitrary addresses
+    /// @param receiver Address to receive the shares (must be msg.sender)
     /// @param data Array of atom data (IPFS URIs as bytes)
     /// @param assets Array of deposit amounts for each atom (on top of creation cost)
     /// @param curveId Bonding curve ID for deposits (1 = linear, 2 = progressive)
@@ -208,6 +208,9 @@ contract IntuitionFeeProxy {
         uint256[] calldata assets,
         uint256 curveId
     ) external payable returns (bytes32[] memory atomIds) {
+        if (receiver != msg.sender) {
+            revert Errors.IntuitionFeeProxy_ReceiverNotCaller();
+        }
         if (data.length != assets.length) {
             revert Errors.IntuitionFeeProxy_WrongArrayLengths();
         }
@@ -255,8 +258,8 @@ contract IntuitionFeeProxy {
     }
 
     /// @notice Create triples with fee collection and deposit to receiver
-    /// @dev Receiver must have approved this proxy on MultiVault for DEPOSIT
-    /// @param receiver Address to receive the shares (the real user)
+    /// @dev Receiver must be msg.sender to prevent unauthorized deposits to arbitrary addresses
+    /// @param receiver Address to receive the shares (must be msg.sender)
     /// @param subjectIds Array of subject atom IDs
     /// @param predicateIds Array of predicate atom IDs
     /// @param objectIds Array of object atom IDs
@@ -271,6 +274,9 @@ contract IntuitionFeeProxy {
         uint256[] calldata assets,
         uint256 curveId
     ) external payable returns (bytes32[] memory tripleIds) {
+        if (receiver != msg.sender) {
+            revert Errors.IntuitionFeeProxy_ReceiverNotCaller();
+        }
         if (subjectIds.length != predicateIds.length ||
             predicateIds.length != objectIds.length ||
             objectIds.length != assets.length) {
@@ -325,8 +331,9 @@ contract IntuitionFeeProxy {
     }
 
     /// @notice Deposit with fee collection - SAME SIGNATURE AS MULTIVAULT
+    /// @dev Receiver must be msg.sender to prevent unauthorized deposits to arbitrary addresses
     /// @dev Fee is calculated from msg.value using inverse formula
-    /// @param receiver Address to receive shares
+    /// @param receiver Address to receive shares (must be msg.sender)
     /// @param termId Vault ID (atom or triple)
     /// @param curveId Bonding curve ID
     /// @param minShares Minimum shares expected
@@ -337,6 +344,10 @@ contract IntuitionFeeProxy {
         uint256 curveId,
         uint256 minShares
     ) external payable returns (uint256 shares) {
+        // Receiver must be the caller to prevent depositing to arbitrary addresses
+        if (receiver != msg.sender) {
+            revert Errors.IntuitionFeeProxy_ReceiverNotCaller();
+        }
         // Must send more than just the fixed fee
         if (msg.value <= depositFixedFee) {
             revert Errors.IntuitionFeeProxy_InsufficientValue();
@@ -371,7 +382,8 @@ contract IntuitionFeeProxy {
     }
 
     /// @notice Batch deposit with fee collection
-    /// @param receiver Address to receive shares
+    /// @dev Receiver must be msg.sender to prevent unauthorized deposits to arbitrary addresses
+    /// @param receiver Address to receive shares (must be msg.sender)
     /// @param termIds Array of vault IDs
     /// @param curveIds Array of curve IDs
     /// @param assets Array of deposit amounts
@@ -384,6 +396,10 @@ contract IntuitionFeeProxy {
         uint256[] calldata assets,
         uint256[] calldata minShares
     ) external payable returns (uint256[] memory shares) {
+        // Receiver must be the caller to prevent depositing to arbitrary addresses
+        if (receiver != msg.sender) {
+            revert Errors.IntuitionFeeProxy_ReceiverNotCaller();
+        }
         if (termIds.length != curveIds.length ||
             curveIds.length != assets.length ||
             assets.length != minShares.length) {

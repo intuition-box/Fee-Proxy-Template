@@ -398,6 +398,92 @@ describe("IntuitionFeeProxy", function () {
     });
   });
 
+  describe("Receiver Validation (Issue #1)", function () {
+    it("Should revert deposit when receiver != msg.sender", async function () {
+      const { proxy, user, nonAdmin } = await loadFixture(deployFixture);
+      const termId = ethers.zeroPadValue("0x01", 32);
+      // user calls deposit but specifies nonAdmin as receiver
+      await expect(
+        proxy.connect(user).deposit(nonAdmin.address, termId, 1n, 0n, { value: ethers.parseEther("1") })
+      ).to.be.revertedWithCustomError(proxy, "IntuitionFeeProxy_ReceiverNotCaller");
+    });
+
+    it("Should allow deposit when receiver == msg.sender", async function () {
+      const { proxy, user } = await loadFixture(deployFixture);
+      const termId = ethers.zeroPadValue("0x01", 32);
+      // user calls deposit with their own address — should succeed
+      await expect(
+        proxy.connect(user).deposit(user.address, termId, 1n, 0n, { value: ethers.parseEther("1") })
+      ).to.not.be.reverted;
+    });
+
+    it("Should revert createAtoms when receiver != msg.sender", async function () {
+      const { proxy, user, nonAdmin } = await loadFixture(deployFixture);
+      const data = [ethers.toUtf8Bytes("ipfs://test1")];
+      const assets = [0n];
+      // user calls createAtoms but specifies nonAdmin as receiver
+      await expect(
+        proxy.connect(user).createAtoms(nonAdmin.address, data, assets, 1n, { value: ethers.parseEther("1") })
+      ).to.be.revertedWithCustomError(proxy, "IntuitionFeeProxy_ReceiverNotCaller");
+    });
+
+    it("Should allow createAtoms when receiver == msg.sender", async function () {
+      const { proxy, user } = await loadFixture(deployFixture);
+      const data = [ethers.toUtf8Bytes("ipfs://test1")];
+      const assets = [0n];
+      await expect(
+        proxy.connect(user).createAtoms(user.address, data, assets, 1n, { value: ethers.parseEther("1") })
+      ).to.not.be.reverted;
+    });
+
+    it("Should revert createTriples when receiver != msg.sender", async function () {
+      const { proxy, user, nonAdmin } = await loadFixture(deployFixture);
+      const subjectIds = [ethers.zeroPadValue("0x01", 32)];
+      const predicateIds = [ethers.zeroPadValue("0x02", 32)];
+      const objectIds = [ethers.zeroPadValue("0x03", 32)];
+      const assets = [0n];
+      await expect(
+        proxy.connect(user).createTriples(nonAdmin.address, subjectIds, predicateIds, objectIds, assets, 1n, { value: ethers.parseEther("1") })
+      ).to.be.revertedWithCustomError(proxy, "IntuitionFeeProxy_ReceiverNotCaller");
+    });
+
+    it("Should allow createTriples when receiver == msg.sender", async function () {
+      const { proxy, user } = await loadFixture(deployFixture);
+      const subjectIds = [ethers.zeroPadValue("0x01", 32)];
+      const predicateIds = [ethers.zeroPadValue("0x02", 32)];
+      const objectIds = [ethers.zeroPadValue("0x03", 32)];
+      const assets = [0n];
+      await expect(
+        proxy.connect(user).createTriples(user.address, subjectIds, predicateIds, objectIds, assets, 1n, { value: ethers.parseEther("1") })
+      ).to.not.be.reverted;
+    });
+
+    it("Should revert depositBatch when receiver != msg.sender", async function () {
+      const { proxy, user, nonAdmin } = await loadFixture(deployFixture);
+      const termIds = [ethers.zeroPadValue("0x01", 32), ethers.zeroPadValue("0x02", 32)];
+      const curveIds = [1n, 1n];
+      const assets = [ethers.parseEther("5"), ethers.parseEther("5")];
+      const minShares = [0n, 0n];
+      await expect(
+        proxy.connect(user).depositBatch(nonAdmin.address, termIds, curveIds, assets, minShares, { value: ethers.parseEther("20") })
+      ).to.be.revertedWithCustomError(proxy, "IntuitionFeeProxy_ReceiverNotCaller");
+    });
+
+    it("Should allow depositBatch when receiver == msg.sender", async function () {
+      const { proxy, user } = await loadFixture(deployFixture);
+      const termIds = [ethers.zeroPadValue("0x01", 32), ethers.zeroPadValue("0x02", 32)];
+      const curveIds = [1n, 1n];
+      const assets = [ethers.parseEther("5"), ethers.parseEther("5")];
+      const minShares = [0n, 0n];
+      const totalDeposit = ethers.parseEther("10");
+      const fee = await proxy.calculateDepositFee(2n, totalDeposit);
+      const totalRequired = totalDeposit + fee;
+      await expect(
+        proxy.connect(user).depositBatch(user.address, termIds, curveIds, assets, minShares, { value: totalRequired })
+      ).to.not.be.reverted;
+    });
+  });
+
   describe("View Functions (Passthrough)", function () {
     it("Should return atom cost from MultiVault", async function () {
       const { proxy, mockMultiVault } = await loadFixture(deployFixture);
